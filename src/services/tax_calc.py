@@ -58,12 +58,12 @@ def ghana_tax_calculator(gross_income_pesewas: int, untaxed_bonus_pesewas: int, 
     remaining = taxable_income
 
     tax_bands = [
-        (49000, 0),       # 490.00 GHS   → 0%
-        (11000, 50),      # 110.00 GHS   → 5%
-        (13000, 100),     # 130.00 GHS   → 10%
-        (316667, 175),    # 3166.67 GHS  → 17.5%
+        (58800, 0),       # 588.00 GHS   → 0%
+        (8000, 50),      # 80.00 GHS   → 5%
+        (10000, 100),     # 100.00 GHS   → 10%
+        (290000, 175),    # 2900.00 GHS  → 17.5%
         (1600000, 250),   # 16000.00 GHS → 25%
-        (3052000, 300),   # 30520.00 GHS → 30%
+        (3033200, 300),   # 30332.00 GHS → 30%
         (None, 350),      # Above        → 35%
     ]
 
