@@ -186,7 +186,6 @@ if __name__ == "__main__":
 
     for test_date in [date(2024, 6, 15), date(2026, 8, 15), date(2026, 9, 15)]:
         result = ghana_tax_calculator(gross, bonus, payslip_date=test_date)
-        print(f"📅 Payslip Date: {result['payslip_date']}")
         print(f"   Gross: {format_ghs(gross)} | Bonus: {format_ghs(bonus)}")
         print(f"   → Income Tax:  {format_ghs(result['income_tax'])}")
         print(f"   → Net Income:  {format_ghs(result['net_income'])}\n")
@@ -218,7 +217,7 @@ if __name__ == "__main__":
         r = ghana_tax_calculator(gross_p, bonus_p)
         print(f"\n{desc}")
         print(f"  Gross: {format_ghs(gross_p)}, Bonus: {format_ghs(bonus_p)}")
-        print(f"  Threshold (15% annual basic): {format_ghs(gross_p * 12 * 15)}")
+        print(f"  Threshold (15% annual basic): {format_ghs(gross_p * 12 * 15 /100)}")
         print(f"  → SSF: {format_ghs(r['employee_ssf'])}")
         print(f"  → Bonus Tax: {format_ghs(r['bonus_tax'])}")
         print(f"  → Income Tax: {format_ghs(r['income_tax'])}")
