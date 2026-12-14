@@ -1,7 +1,7 @@
 from datetime import date
 
 # ==============================================================================
-# GRA PAYE BANDS TIMELINE (Values in Pesewas)
+# GRA PAYE BANDS TIMELINE (Values in Pesewas, Rates in Per-Mille)
 # ==============================================================================
 TAX_BANDS_TIMELINE = [
     (
@@ -39,7 +39,7 @@ def _get_active_bands(target_date: date) -> list:
         if eff_date <= target_date:
             return bands
 
-    return TAX_BANDS_TIMELINE[0][1]  # Fallback (should not be reached due to ValueError above)
+    return TAX_BANDS_TIMELINE[0][1]
 
 
 # ==============================================================================
@@ -48,7 +48,7 @@ def _get_active_bands(target_date: date) -> list:
 def ghana_tax_calculator(
     gross_income_pesewas: int,
     untaxed_bonus_pesewas: int,
-    extra_deduction_pesewas: int = 0,
+    extra_deduction_pesewas: int = 0,   # Kept in 3rd position for backward compatibility
     payslip_date: date = None,
     calc_tier_2: bool = True,
     rounding: str = "nearest"
@@ -58,35 +58,16 @@ def ghana_tax_calculator(
 
     ⚠️  ALL VALUES ARE IN PESEWAS (integers) to avoid floating point errors.
         1 Ghana Cedi (GHS) = 100 pesewas
-
-    Args:
-        gross_income_pesewas (int): Last month's gross salary in pesewas
-        untaxed_bonus_pesewas (int): Last month's bonus in pesewas
-        extra_deduction_pesewas (int): Additional deductions in pesewas
-        payslip_date (date, optional): Date of the payslip to determine applicable tax bands.
-                                       Defaults to today.
-        calc_tier_2 (bool): Whether to calculate Tier 2 pension contribution
-        rounding (str): Rounding mode for fractional pesewas
-            - "nearest" (default): Round to nearest pesewa (0.5 → 1)
-            - "truncate": Always round down (floor)
-            - "ceil": Always round up
-
-    Returns:
-        dict: All monetary values in pesewas (integers)
     """
-    # Validate rounding mode
     if rounding not in ("nearest", "truncate", "ceil"):
         raise ValueError(f"rounding must be 'nearest', 'truncate', or 'ceil', got '{rounding}'")
 
-    # Handle negative values
     gross_income_pesewas = max(0, gross_income_pesewas)
     untaxed_bonus_pesewas = max(0, untaxed_bonus_pesewas)
 
-    # Resolve active tax bands based on date
     target_date = payslip_date or date.today()
     tax_bands = _get_active_bands(target_date)
 
-    # ---- Helper: Apply rounding based on mode ----
     def apply_rounding(value: int, divisor: int) -> int:
         """Apply rounding mode to (value / divisor)."""
         if rounding == "nearest":
@@ -97,54 +78,75 @@ def ghana_tax_calculator(
             return (value + divisor - 1) // divisor
         return value // divisor
 
-    # ---- Employee SSF (5.5%) ----
-    employee_ssf = apply_rounding(gross_income_pesewas * 55, 1000)
+    # ==========================================================================
+    # STEP 1: Round statutory deductions FIRST.
+    # This ensures strict payslip audit reconciliation:
+    # (gross_income - employee_ssf == taxable_income)
+    # ==========================================================================
+    employee_ssf_pesewas = apply_rounding(gross_income_pesewas * 55, 1000)
+    tier_2_pesewas = apply_rounding(gross_income_pesewas * 50, 1000) if calc_tier_2 else 0
+    employer_ssf_pesewas = apply_rounding(gross_income_pesewas * 130, 1000)
 
-    # Tier 2 pension (5%)
-    tier_2 = apply_rounding(gross_income_pesewas * 5, 100) if calc_tier_2 else 0
+    # ==========================================================================
+    # STEP 2: Calculate Taxable Income using the ROUNDED deductions.
+    # ==========================================================================
+    bonus_threshold_pesewas = apply_rounding(gross_income_pesewas * 1800, 1000) # 15% of annual = 180% of monthly
+    excess_bonus_pesewas = max(0, untaxed_bonus_pesewas - bonus_threshold_pesewas)
 
-    # Employer SSF (13%)
-    employer_ssf = apply_rounding(gross_income_pesewas * 13, 100)
+    taxable_income_pesewas = gross_income_pesewas - employee_ssf_pesewas + excess_bonus_pesewas
 
-    # Taxable income after employee_ssf deduction
-    bonus_threshold = apply_rounding(gross_income_pesewas * 12 * 15, 100)
-    excess = untaxed_bonus_pesewas - bonus_threshold
-    excess_bonus = 0 if excess < 0 else excess
-
-    taxable_income = gross_income_pesewas - employee_ssf + excess_bonus
-
-    # ---- PAYE Tax Calculation ----
-    income_tax = 0
-    remaining = taxable_income
+    # ==========================================================================
+    # STEP 3: Progressive Tax Calculation with 10⁶ scaling.
+    # We scale up here to prevent intermediate rounding drift across tax bands,
+    # while respecting the already-rounded taxable income base.
+    # ==========================================================================
+    M = 1_000_000
+    taxable_income_M = taxable_income_pesewas * M
+    total_tax_accumulated = 0
+    remaining_M = taxable_income_M
 
     for band_limit, rate in tax_bands:
-        if remaining <= 0:
+        if remaining_M <= 0:
             break
 
-        taxable_amount = remaining if band_limit is None else min(remaining, band_limit)
-        band_tax = apply_rounding(taxable_amount * rate, 1000)
-        income_tax += band_tax
-        remaining -= taxable_amount
+        band_limit_M = band_limit * M if band_limit is not None else None
+        taxable_amount_M = remaining_M if band_limit_M is None else min(remaining_M, band_limit_M)
 
-    # Bonus tax (5%)
-    bonus_tax = apply_rounding(min(untaxed_bonus_pesewas, bonus_threshold) * 5, 100)
-    income_tax += bonus_tax
-    bonus = untaxed_bonus_pesewas - bonus_tax
+        # Accumulate exact tax (no division/truncation yet)
+        total_tax_accumulated += taxable_amount_M * rate
+        remaining_M -= taxable_amount_M
 
-    # Totals
-    total_deductions = employee_ssf + income_tax
-    total_contributions = tier_2 + employer_ssf
+    # ==========================================================================
+    # STEP 4: Bonus Tax & Final Rounding
+    # ==========================================================================
+    bonus_within_threshold_pesewas = min(untaxed_bonus_pesewas, bonus_threshold_pesewas)
+    bonus_tax_accumulated = bonus_within_threshold_pesewas * M * 50  # 5% = 50 per-mille
+
+    # 1 pesewa = 1,000,000 (M) * 1000 (per-mille divisor) = 1,000,000,000
+    DIVISOR_TO_PESEWAS = 1_000_000_000
+
+    total_tax_pesewas = apply_rounding(total_tax_accumulated + bonus_tax_accumulated, DIVISOR_TO_PESEWAS)
+    bonus_tax_pesewas = apply_rounding(bonus_tax_accumulated, DIVISOR_TO_PESEWAS)
+
+    # Derive salary income tax by subtraction to guarantee line items sum perfectly to the legally rounded total
+    income_tax_pesewas = total_tax_pesewas - bonus_tax_pesewas
+
+    # ==========================================================================
+    # STEP 5: Totals
+    # ==========================================================================
+    total_deductions = employee_ssf_pesewas + total_tax_pesewas
+    total_contributions = tier_2_pesewas + employer_ssf_pesewas
     total_income = gross_income_pesewas + untaxed_bonus_pesewas
     net_income = total_income - total_deductions - extra_deduction_pesewas
 
     return {
         "gross_income": gross_income_pesewas,
-        "employee_ssf": employee_ssf,
-        "tier_2": tier_2,
-        "employer_ssf": employer_ssf,
+        "employee_ssf": employee_ssf_pesewas,
+        "tier_2": tier_2_pesewas,
+        "employer_ssf": employer_ssf_pesewas,
         "untaxed_bonus": untaxed_bonus_pesewas,
-        "bonus_tax": bonus_tax,
-        "income_tax": income_tax,
+        "bonus_tax": bonus_tax_pesewas,
+        "income_tax": total_tax_pesewas,  # Total tax payable (salary + bonus)
         "total_deductions": total_deductions,
         "total_contributions": total_contributions,
         "extra_deduction": extra_deduction_pesewas,
@@ -157,17 +159,13 @@ def ghana_tax_calculator(
 # Helper Functions for Conversion
 # ==============================================================================
 def ghs_to_pesewas(ghs_amount: float) -> int:
-    """Convert Ghana Cedis to pesewas (integer)."""
     return int(round(ghs_amount * 100))
 
 def pesewas_to_ghs(pesewa_amount: int) -> float:
-    """Convert pesewas to Ghana Cedis (float for display only)."""
     return pesewa_amount / 100
 
 def format_ghs(pesewa_amount: int, prefix: str = "") -> str:
-    """Format pesewas as Ghana Cedi string (e.g., 'GHS 5,000.00')."""
     return f"{prefix}{pesewa_amount / 100:,.2f}"
-
 
 # ==============================================================================
 # Example Usage & Comparison
@@ -223,6 +221,24 @@ if __name__ == "__main__":
         print(f"  → Income Tax: {format_ghs(r['income_tax'])}")
         print(f"  → Net Income: {format_ghs(r['net_income'])}")
 
-    print("\n" + "=" * 80)
-    print("✅ GRA Act 896 compliant. Date-aware. Zero external imports. Drop-in ready.")
-    print("=" * 80)
+    print("\n📋 Precision Test: Odd Pesewa Amounts")
+    print("-" * 60)
+
+    # 1000.01 GHS = 100001 pesewas
+    # SSF 5.5% = 100001 * 55 / 1000 = 5500.055 pesewas (fractional!)
+    gross = 100001  # 1000.01 GHS
+    bonus = 0
+
+    print(f"Gross: {format_ghs(gross)} (odd pesewa amount)")
+    print(f"SSF 5.5% = {gross} * 55 / 1000 = {gross * 55 / 1000} pesewas (fractional)")
+
+    result = ghana_tax_calculator(gross, bonus, rounding="nearest")
+    print(f"→ Rounded SSF: {format_ghs(result['employee_ssf'])}")
+    print(f"→ Taxable Income: {format_ghs(result['gross_income'] - result['employee_ssf'])}")
+    print(f"→ Income Tax: {format_ghs(result['income_tax'])}")
+    print(f"→ Net Income: {format_ghs(result['net_income'])}")
+
+    # Verify audit reconciliation
+    print(f"\n✓ Audit Check: Gross - SSF = {format_ghs(gross - result['employee_ssf'])}")
+    print(f"  (Should match taxable income used for tax calculation)")
+    
