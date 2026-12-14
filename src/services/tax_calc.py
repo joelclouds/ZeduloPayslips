@@ -138,7 +138,6 @@ def ghana_tax_calculator(
     net_income = total_income - total_deductions - extra_deduction_pesewas
 
     return {
-        "payslip_date": str(target_date),
         "gross_income": gross_income_pesewas,
         "employee_ssf": employee_ssf,
         "tier_2": tier_2,
