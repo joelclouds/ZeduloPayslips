@@ -1,5 +1,5 @@
 from src.config_manager import ConfigManager
-from datetime import datetime
+from datetime import datetime, date
 from src.services.tax_calc import ghana_tax_calculator, format_ghs
 from src.services.db import YTD_Tracker
 from openpyxl import load_workbook
@@ -223,9 +223,10 @@ class PayslipGenerator:
 
         employee_entry.update(
             ghana_tax_calculator(
-                int(employee_entry["gross_income"] *100),
-                int(employee_entry["untaxed_bonus"] *100),
-                int(employee_entry["extra_deduction"] *100)
+                gross_income_pesewas=int(employee_entry["gross_income"] *100),
+                untaxed_bonus_pesewas=int(employee_entry["untaxed_bonus"] *100),
+                extra_deduction_pesewas=int(employee_entry["extra_deduction"] *100),
+                payslip_date=date(*last_date_of_month(self.month_no, self.year))
             ).items()
         )
 
